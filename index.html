@@ -49,26 +49,26 @@ body.control #result{display:none}body.control #debug{max-height:24vh}
 @media(min-width:700px){#deskGrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-height:500px){#desktop{padding:7px 10px}#deskGrid{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.deskTile{min-height:50px;font-size:11px}.deskTile .symbol{font-size:23px}#deskHint{display:none}}
 </style>
-</head>
+<style>#airSettings{display:flex;gap:6px;padding:0 12px 8px;flex-shrink:0}#airSettings button{flex:1;background:#202833;color:#d9e3eb;border:1px solid #ffffff24;border-radius:10px;padding:7px 2px;font-size:12px;font-weight:650}#airSettings button[aria-pressed=true]{border-color:#5cd9cb;color:#9be9df}#airCursor.ready{border:3px solid #7af6df;background:conic-gradient(#4bd9bfa0 var(--ring,0deg),#26d7c633 0deg)}#airCursor.down{background:#ff762b88;border-color:#ff762b}body.control #debug{max-height:18vh}body.control #deskGrid{gap:9px}body.control .deskTile{min-height:75px}#deskHint{max-width:320px}</style></head>
 <body>
 <main>
 <header><h1>El · Sanamak</h1><span id="status" role="status">Taýýar</span></header>
 <nav id="modebar" aria-label="Režim"><button type="button" id="countMode" aria-pressed="true">Sanamak · 0–10</button><button type="button" id="airMode" aria-pressed="false">El bilen dolandyr</button><button type="button" id="nativeMode" aria-pressed="false">Windows</button></nav>
-<section id="stage" aria-label="Kamera">
+<div id="airSettings" hidden><button type="button" id="actionMode" aria-pressed="true">1× → 2× Aç</button><button type="button" id="precisionMode" aria-pressed="true">Takyk</button><button type="button" id="dwellMode" aria-pressed="false">Garaş: OFF</button></div><section id="stage" aria-label="Kamera">
 <video id="video" autoplay muted playsinline webkit-playsinline></video>
 <canvas id="overlay"></canvas>
 <div id="desktop" hidden>
- <div id="deskHead"><div><div id="deskTitle">Iş stoly</div><div id="deskHint">Süýem barmak bilen süýşür. 1× saýla, 2× çalt birleşdirip aç.</div></div></div>
+ <div id="deskHead"><div><div id="deskTitle">Iş stoly</div><div id="deskHint">Bir gezek birleşdirip goýber — aç. Saklap süýşür — geçir.</div></div></div>
  <div id="deskGrid" aria-label="Bukjalar"></div>
  <div id="nativeNote" hidden></div>
- <div id="deskFoot"><span id="gestureStatus" role="status">Eliňizi görkeziň</span><span id="gestureHelp">1× Saýla · 2× Aç</span></div>
+ <div id="deskFoot"><span id="gestureStatus" role="status">Eliňizi görkeziň</span><span id="gestureHelp">Birleşdir · Goýber</span></div>
 </div>
 <div id="airCursor" hidden></div>
 <button id="start" type="button">Başla</button>
 <button id="stop" type="button" hidden>Duruz</button>
 </section>
 <section id="result" aria-label="Barmaklaryň sany"><span id="number">—</span><span id="word">—</span></section>
-<section id="debug"><h2>Debug panel · v4.2</h2><div id="stats">
+<section id="debug"><h2>Debug panel · v4.3</h2><div id="stats">
 <div>TF.js: <b id="tfState">…</b></div><div>WASM lib: <b id="wasmState">…</b></div>
 <div>Hand lib: <b id="handState">…</b></div><div>Model: <b id="modelState">…</b></div>
 <div>Backend: <b id="backend">—</b></div><div>FPS: <b id="fps">0.0</b></div>
@@ -562,12 +562,14 @@ const control = (() => {
  const token=document.querySelector('meta[name="el-bridge-token"]')?.content||"";
  const localBridge=!!token && location.hostname==="127.0.0.1";
  let mode="count", path=[], selected=null, fingerId=null, lastSeen=0, pos=null, pending=false, pendingSince=0, closed=false, armed=false, downAt=0, downPos=null, target=null, drag=false, nativeEnabled=false;
- const DOUBLE_GAP=650, MAX_TAP=460, PINCH_CLOSE=.24, PINCH_OPEN=.31, DEBOUNCE=32;
- let firstTap=null, secondTap=false, singleTimer=0, feedbackUntil=0;
- let samples=[], lastMotion=0, downRaw=null, dragFrames=0;
+ const PINCH_CLOSE=.34, PINCH_OPEN=.45, DEBOUNCE=32;
+ let feedbackUntil=0, samples=[], lastMotion=0, downRaw=null, dragFrames=0;
+ let pinchMin=1, nextClose=PINCH_CLOSE, pinching=false, gestureAt=0, moving=false, stableTile=null, tileSince=0, dwellBlocked=false, lastPalm=null, lostSince=0, cursorShown=null;
+ let actionMode="open", precision=true, dwell=false;
+ const settings=$("airSettings"), actionBtn=$("actionMode"), precisionBtn=$("precisionMode"), dwellBtn=$("dwellMode");
  let lastSend=0, sending=false, latest=null, queue=[], nativeEpoch=0;
  const children={root:[["docs","📁","Resminamalar"],["images","📁","Suratlar"],["music","📁","Sazlar"],["projects","📁","Taslamalar"],["practice","🎯","Türgenleşik"],["guide","ℹ️","Gollanma"]],docs:[["note","📄","Bellik.txt"],["plan","📄","Meýilnama.txt"]],images:[["photo","🖼️","Surat"],["album","🖼️","Albom"]],music:[["audio","🎵","Ses faýly"]],projects:[["project","📁","El · Sanamak"],["code","📄","index.html"]],project:[["code","📄","index.html"]],practice:[["target","🎯","Nyşana bas"],["target2","🎯","Şu ýere bas"]]};
- const descriptions={note:"Bu synag resminamasy. El bilen bukjalary açyp bilersiňiz.",plan:"1. Kursory süýşür. 2. Barmaklary birleşdir. 3. Aýyr.",photo:"Synag suraty",album:"Synag albomy",audio:"Synag ses faýly (ses çalynmaýar)",code:"El · Sanamak — HTML taslamasy",guide:"Süýem barmak kursory hereket etdirýär. Bir gezek birleşdirip aýyrsaňyz saýlanýar, iki gezek çalt birleşdirip aýyrsaňyz açylýar. Saklap süýşürseňiz, nyşan süýşýär.",target:"Üstünlik! 🎉",target2:"Üstünlik! 🎉"};
+ const descriptions={note:"Bu synag resminamasy. El bilen bukjalary açyp bilersiňiz.",plan:"1. Kursory süýşür. 2. Barmaklary birleşdir. 3. Aýyr.",photo:"Synag suraty",album:"Synag albomy",audio:"Synag ses faýly (ses çalynmaýar)",code:"El · Sanamak — HTML taslamasy",guide:"Süýem barmak kursory hereket etdirýär. Birleşdirip aýyr: aç (iki basyş). Saýlamak üçin Saýla düwmesini ulanyň. Barmaklary birleşdirip sakla we süýşür: nyşan süýşýär.",target:"Üstünlik! 🎉",target2:"Üstünlik! 🎉"};
  function text(s){label.textContent=s;label.dataset.down=String(closed);}
  function render(){
    const key=path[path.length-1]||"root";
@@ -580,34 +582,34 @@ const control = (() => {
  }
  function selectTile(id){selected=id;grid.querySelectorAll(".deskTile").forEach(b=>b.classList.toggle("selected",b.dataset.action===id));}
  function feedback(s,now=performance.now()){text(s);feedbackUntil=now+800;}
- function clearTap(){clearTimeout(singleTimer);singleTimer=0;firstTap=null;secondTap=false;}
  function nativeAt(type,p){sendNative({type,x:clamp(p.x/stage.clientWidth),y:clamp(p.y/stage.clientHeight)},true);}
- function flushSingle(){if(firstTap&&mode==="native"&&nativeEnabled&&lastSeen&&performance.now()-lastSeen<400)nativeAt("click",firstTap.pos);clearTap();}
- function open(id){clearTap();selected=null;if(id==="back")path.pop();else path.push(id);render();feedback("Açyldy · 2×");}
+ function open(id){selected=null;stableTile=null;tileSince=0;dwellBlocked=true;cursor.classList.remove("ready");if(id==="back")path.pop();else path.push(id);render();feedback("Açyldy · 2×");}
  function tapRelease(id,p,now){
-   const same=firstTap&&(mode==="air"?firstTap.id===id:Math.hypot(firstTap.pos.x-p.x,firstTap.pos.y-p.y)<=38);
-   if(secondTap&&same&&now-firstTap.at<=DOUBLE_GAP+MAX_TAP){
-     const anchor=firstTap.pos;clearTap();
-     if(mode==="air")open(id);else {nativeAt("double",anchor);feedback("Iki gezek basyldy",now);}
-     return;
-   }
-   if(firstTap)flushSingle();
-   firstTap={id,pos:{...p},at:now};
-   if(mode==="air"){selectTile(id);feedback("Saýlandy · 1×",now);}
-   else feedback("1× · Ýene bas",now);
-   singleTimer=setTimeout(()=>{if(!secondTap)flushSingle();},DOUBLE_GAP);
+   if(mode==="air"){if(actionMode==="open"||selected===id)open(id);else {selectTile(id);feedback("Saýlandy · 1×",now);}}
+   else {nativeAt(actionMode==="open"?"double":"click",p);feedback(actionMode==="open"?"Açyldy · 2×":"Saýlandy · 1×",now);}
  }
+ function syncSettings(){actionBtn.textContent=actionMode==="open"?"1× → 2× Aç":"1× Saýla";actionBtn.setAttribute("aria-pressed",String(actionMode==="open"));precisionBtn.textContent=precision?"Takyk":"Çalt";precisionBtn.setAttribute("aria-pressed",String(precision));dwellBtn.textContent=dwell?"Garaş: ON":"Garaş: OFF";dwellBtn.setAttribute("aria-pressed",String(dwell));}
+ actionBtn.onclick=()=>{actionMode=actionMode==="open"?"select":"open";syncSettings();};
+ precisionBtn.onclick=()=>{precision=!precision;moving=false;syncSettings();};
+ dwellBtn.onclick=()=>{dwell=!dwell;dwellBlocked=false;stableTile=null;tileSince=0;syncSettings();};
+ syncSettings();
  grid.addEventListener("click",e=>{const b=e.target.closest(".deskTile");if(b)open(b.dataset.action);});
- function highlight(el){grid.querySelectorAll(".targeted").forEach(e=>e.classList.remove("targeted"));if(el)el.classList.add("targeted");}
- function hit(x,y){const r=stage.getBoundingClientRect();const e=document.elementFromPoint(r.left+x,r.top+y);return e?.closest(".deskTile")||null;}
+ function highlight(el){grid.querySelectorAll(".targeted").forEach(e=>{if(e!==el)e.classList.remove("targeted");});if(el)el.classList.add("targeted");}
+ function hit(x,y){
+   const r=stage.getBoundingClientRect(),px=r.left+x,py=r.top+y;
+   // Retain the current tile through a small border band to prevent flicker.
+   if(stableTile&&stableTile.isConnected){const b=stableTile.getBoundingClientRect();if(px>=b.left-8&&px<=b.right+8&&py>=b.top-8&&py<=b.bottom+8)return stableTile;}
+   const e=document.elementFromPoint(px,py);return e?.closest(".deskTile")||null;
+ }
  function cleanupDrag(){if(target)target.classList.remove("grabbed");target=null;drag=false;downPos=null;downRaw=null;dragFrames=0;}
- function reset(send=true){clearTap();if(nativeEnabled&&send&&drag)sendNative({type:"release"},true);closed=false;pending=false;armed=false;pos=null;samples=[];lastMotion=0;fingerId=null;lastSeen=0;cursor.hidden=true;cursor.classList.remove("down");cleanupDrag();highlight(null);}
+ function cancelGesture(send=true){if(nativeEnabled&&send&&drag)sendNative({type:"release"},true);closed=false;pending=false;armed=false;pinching=false;pinchMin=1;nextClose=PINCH_CLOSE;gestureAt=0;cursor.classList.remove("down");cleanupDrag();}
+ function reset(send=true){cancelGesture(send);pos=null;cursorShown=null;samples=[];lastMotion=0;lastPalm=null;lostSince=0;fingerId=null;lastSeen=0;moving=false;stableTile=null;tileSince=0;dwellBlocked=false;cursor.hidden=true;cursor.classList.remove("ready");cursor.style.setProperty("--ring","0deg");highlight(null);}
  function setMode(next){
    if(nativeEnabled)disableNative();reset(false);mode=next;selected=null;feedbackUntil=0;
    document.body.classList.toggle("control",mode!=="count");
-   desktop.hidden=mode==="count";grid.hidden=mode!=="air";note.hidden=mode!=="native";
+   desktop.hidden=mode==="count";grid.hidden=mode!=="air";note.hidden=mode!=="native";settings.hidden=mode==="count";dwellBtn.hidden=mode!=="air";
    for(const [b,m] of [[$("countMode"),"count"],[$("airMode"),"air"],[$("nativeMode"),"native"]])b.setAttribute("aria-pressed",String(mode===m));
-   $("gestureHelp").textContent=mode==="native"?"2× · Aç / Esc · Duruz":"1× Saýla · 2× Aç";
+   $("gestureHelp").textContent=mode==="native"?"Esc · Duruz":"Birleşdir · Goýber";
    if(mode==="air"){render();text("Eliňizi görkeziň");}
    if(mode==="native"){
      $("deskTitle").textContent="Windows";
@@ -636,56 +638,95 @@ const control = (() => {
  function disableNative(){const was=nativeEnabled;nativeEnabled=false;nativeEpoch++;queue=[];latest=null;if(was)fetch("/api/gesture",{method:"POST",headers:{"X-El-Token":token,"Content-Type":"application/json"},body:JSON.stringify({type:"disarm"}),keepalive:true}).catch(()=>{});reset(false);const b=note.querySelector("button");if(b)b.textContent="Windows kursoryny aç";}
  function clamp(v){return Math.max(0,Math.min(1,v));}
  function update(visible,width,height,now){
-   if(mode==="count")return;
-   if(mode==="native"&&!nativeEnabled)return;
-   if(!visible.length){reset();text("Eliňizi görkeziň");return;}
+   if(mode==="count"||(mode==="native"&&!nativeEnabled))return;
+   if(!visible.length){
+     if(!lostSince)lostSince=now;
+     if(now-lostSince>150&&(closed||pinching))cancelGesture();
+     if(now-lostSince>420){reset();text("Eliňizi görkeziň");}
+     else text("El gözlenýär…");
+     return;
+   }
    let o=visible.find(v=>v.track.id===fingerId);
-   if(!o){if(fingerId!==null){reset();text("El üýtgedi");return;}o=visible.reduce((a,b)=>a.hand.score>=b.hand.score?a:b);fingerId=o.track.id;}
+   if(!o){
+     if(fingerId!==null&&lastPalm){
+       // Detector sometimes assigns a new ID after a brief missed frame.
+       o=visible.reduce((a,b)=>Math.hypot(a.center.x-lastPalm.x,a.center.y-lastPalm.y)<=Math.hypot(b.center.x-lastPalm.x,b.center.y-lastPalm.y)?a:b);
+       if(!o.center||Math.hypot(o.center.x-lastPalm.x,o.center.y-lastPalm.y)>.16){reset();return;}
+       cancelGesture();
+     }else o=visible.reduce((a,b)=>a.hand.score>=b.hand.score?a:b);
+     fingerId=o.track.id;
+   }
+   if(lostSince){if(now-lostSince>150)cancelGesture();lostSince=0;}
    lastSeen=now;
    const p=o.hand.keypoints;
    const palm=(dist(p[0],p[9])+dist(p[5],p[17]))/2;
-   if(!Number.isFinite(palm)||palm<12){reset();return;}
+   if(!Number.isFinite(palm)||palm<12){cancelGesture();return;}
    const ratio=dist(p[4],p[8])/palm;
-   const x=clamp((1-o.p[8].x-.12)/.76),y=clamp((o.p[8].y-.12)/.76);
-   const raw={x:x*stage.clientWidth,y:y*stage.clientHeight};
-   // Reject isolated model noise, then apply a time-based adaptive low-pass.
-   // Slow fine motion is heavily damped; larger intentional moves remain responsive.
+   const palmC=[0,5,9,13,17].reduce((a,i)=>({x:a.x+p[i].x/5,y:a.y+p[i].y/5}),{x:0,y:0});
+   lastPalm={x:palmC.x/width,y:palmC.y/height};
+   const map=(x,y)=>({x:clamp((1-x/width-.06)/.88)*stage.clientWidth,y:clamp((y/height-.06)/.88)*stage.clientHeight});
+   // The PIP joint and MCP are much more stable than the tip alone. Use a
+   // virtual tip computed from them, blended with the actual index fingertip.
+   const vx=.36*p[8].x+.64*(p[6].x+.8*(p[6].x-p[5].x));
+   const vy=.36*p[8].y+.64*(p[6].y+.8*(p[6].y-p[5].y));
+   const raw=map(vx,vy),palmRaw=map(palmC.x,palmC.y);
    samples.push(raw);if(samples.length>3)samples.shift();
    const median=k=>samples.map(v=>v[k]).sort((a,b)=>a-b)[Math.floor(samples.length/2)];
-   const aim={x:median("x"),y:median("y")};
-   const wanted=closed?ratio<PINCH_OPEN:ratio<PINCH_CLOSE;
+   let aim={x:median("x"),y:median("y")};
+   if(closed)pinchMin=Math.min(pinchMin,ratio);
+   else if(ratio>=PINCH_OPEN)nextClose=PINCH_CLOSE;
+   const releaseAt=Math.min(PINCH_OPEN,Math.max(.28,pinchMin+.13));
+   const wanted=closed?ratio<releaseAt:ratio<nextClose;
    if(wanted!==pending){pending=wanted;pendingSince=now;}
    const dt=lastMotion?Math.max(8,Math.min(100,now-lastMotion)):33;lastMotion=now;
-   // A short pinch locks the pointer at the pre-pinch position. Deliberate
-   // held movement unlocks it only after sufficient time and distance.
-   if(closed&&wanted&&!drag&&downRaw){
-     const displacement=Math.hypot(aim.x-downRaw.x,aim.y-downRaw.y);
-     if(now-downAt>180&&displacement>30)dragFrames++;else dragFrames=0;
-     if(dragFrames>=2){drag=true;clearTap();if(mode==="native")nativeAt("down",downPos);text("Süýşürilýär");}
-   }
-   const freeze=(!closed&&wanted)||(closed&&(!drag||!wanted));
    if(!pos)pos={...aim};
-   else if(!freeze){
+   // Freeze even before confirmation, to avoid the cursor jumping as the
+   // thumb approaches. A drag uses palm movement, not the bending fingertip.
+   if(!closed&&armed&&ratio<nextClose&&!pinching){pinching=true;gestureAt=now;downPos={...pos};downRaw={...palmRaw};}
+   if(closed&&wanted&&downRaw){
+     const dx=palmRaw.x-downRaw.x,dy=palmRaw.y-downRaw.y,displacement=Math.hypot(dx,dy);
+     if(!drag){if(now-downAt>240&&displacement>Math.max(36,stage.clientWidth*.09))dragFrames++;else dragFrames=0;
+       if(dragFrames>=2){drag=true;moving=true;if(mode==="native")nativeAt("down",downPos);text("Süýşürilýär");}}
+     if(drag)aim={x:Math.max(0,Math.min(stage.clientWidth,downPos.x+dx)),y:Math.max(0,Math.min(stage.clientHeight,downPos.y+dy))};
+   }
+   const freeze=(!closed&&pinching)||(closed&&(!drag||!wanted));
+   if(!freeze){
      const dx=aim.x-pos.x,dy=aim.y-pos.y,d=Math.hypot(dx,dy);
-     const dead=Math.max(5,Math.min(9,stage.clientWidth*.018));
-     if(d>dead){
-       const tau=d<28?180:d<75?105:65;
-       const gain=1-Math.exp(-dt/tau);
-       const maxStep=Math.hypot(stage.clientWidth,stage.clientHeight)*2.1*dt/1000;
-       const step=Math.min((d-dead)*gain,maxStep);
+     const startDead=precision?Math.max(10,Math.min(16,stage.clientWidth*.030)):6;
+     const stopDead=precision?5:3;
+     if(d>startDead)moving=true;else if(d<stopDead)moving=false;
+     if(moving&&d>stopDead){
+       const tau=precision?(d<38?240:d<90?145:90):(d<35?120:60);
+       const gain=1-Math.exp(-dt/tau),maxStep=Math.hypot(stage.clientWidth,stage.clientHeight)*(precision?1.45:2.4)*dt/1000;
+       const step=Math.min((d-stopDead)*gain,maxStep);
        pos={x:pos.x+dx/d*step,y:pos.y+dy/d*step};
      }
    }
-   cursor.hidden=false;cursor.style.left=pos.x+"px";cursor.style.top=pos.y+"px";
-   const hovered=mode==="air"?hit(pos.x,pos.y):null;highlight(hovered);
-   if(!armed){if(ratio>=PINCH_OPEN){armed=true;closed=false;pending=false;pendingSince=now;}else{text("Barmaklary aýyr");return;}}
-   if(wanted!==closed&&now-pendingSince>=DEBOUNCE){
+   let hovered=mode==="air"?hit(pos.x,pos.y):null;
+   if(hovered!==stableTile){if(!hovered)dwellBlocked=false;else if(stableTile)dwellBlocked=false;stableTile=hovered;tileSince=now;}
+   highlight(hovered);
+   // Magnetic targeting: after a stable hover, reduce the visual motion
+   // inside the tile. The underlying pointer remains free to leave it.
+   let shown=pos;
+   if(mode==="air"&&hovered&&!drag){
+     const r=stage.getBoundingClientRect(),b=hovered.getBoundingClientRect(),cx=b.left+b.width/2-r.left,cy=b.top+b.height/2-r.top;
+     const strength=precision?Math.min(.82,Math.max(0,(now-tileSince)/220)):.35;
+     shown={x:pos.x+(cx-pos.x)*strength,y:pos.y+(cy-pos.y)*strength};
+   }
+   if(closed&&!drag&&cursorShown)shown=cursorShown;
+   cursorShown=shown;cursor.hidden=false;cursor.style.left=shown.x+"px";cursor.style.top=shown.y+"px";
+   cursor.classList.toggle("ready",!!hovered&&!closed);
+   const elapsed=now-tileSince;
+   const dwellReady=dwell&&mode==="air"&&hovered&&!dwellBlocked&&!closed&&!pinching&&armed;
+   cursor.style.setProperty("--ring",dwellReady?Math.min(360,elapsed/1500*360)+"deg":"0deg");
+   if(dwellReady&&elapsed>=1500){open(hovered.dataset.action);return;}
+   if(!armed){if(ratio>=PINCH_OPEN){armed=true;closed=false;pending=false;pendingSince=now;pinching=false;}else{text("Barmaklary aýyr");return;}}
+   const quick=wanted?ratio<=.18:ratio>=releaseAt+.09;
+   if(wanted!==closed&&(quick||now-pendingSince>=DEBOUNCE)){
       closed=wanted;cursor.classList.toggle("down",closed);
       if(closed){
-        downAt=now;downPos={...pos};downRaw={...aim};dragFrames=0;target=hovered;drag=false;
-        secondTap=!!(firstTap&&pendingSince-firstTap.at<=DOUBLE_GAP&&(mode==="air"?target&&target.dataset.action===firstTap.id:Math.hypot(pos.x-firstTap.pos.x,pos.y-firstTap.pos.y)<=38));
-        if(secondTap)clearTimeout(singleTimer);else if(firstTap)flushSingle();
-        if(target)target.classList.add("grabbed");text(secondTap?"2× · Goýber":"Basylýar");
+        pinchMin=ratio;downAt=gestureAt||now;downPos=downPos||{...pos};downRaw=downRaw||{...palmRaw};dragFrames=0;target=hovered;drag=false;
+        if(target)target.classList.add("grabbed");text("Goýber · Aç");
       }else{
         const id=target?.dataset.action;
         if(drag){
@@ -694,20 +735,20 @@ const control = (() => {
              if(from>=0&&to>=0){arr.splice(to,0,arr.splice(from,1)[0]);render();selectTile(id);}
           }
           if(mode==="native")nativeAt("up",pos);
-          clearTap();feedback("Süýşürildi",now);
-        }else if(downPos&&now-downAt<=MAX_TAP&&Math.hypot(pos.x-downPos.x,pos.y-downPos.y)<=38&&(mode==="native"||id)){
-          tapRelease(id,downPos,now);
-        }else {clearTap();feedback("Goýberildi",now);}
-        cleanupDrag();
+          feedback("Süýşürildi",now);
+        }else if(downPos&&(mode==="native"||id))tapRelease(id,downPos,now);
+        else feedback("Goýberildi",now);
+        nextClose=Math.max(.12,Math.min(PINCH_CLOSE,ratio-.10));pinchMin=1;pinching=false;gestureAt=0;cleanupDrag();samples=[];tileSince=now;
       }
-   }else if(!closed&&now>feedbackUntil)text("Kursor taýýar");
-   if(mode==="native"&&(!closed||drag))sendNative({type:"move",x:pos.x/stage.clientWidth,y:pos.y/stage.clientHeight});
+   }else if(!closed&&pinching&&!wanted){pinching=false;gestureAt=0;cleanupDrag();}
+   else if(!closed&&now>feedbackUntil)text(hovered?"Taýýar · Birleşdir":"Kursor taýýar");
+   if(mode==="native"&&(!closed&&!pinching||drag))sendNative({type:"move",x:pos.x/stage.clientWidth,y:pos.y/stage.clientHeight});
  }
  $("countMode").onclick=()=>setMode("count");$("airMode").onclick=()=>setMode("air");$("nativeMode").onclick=()=>setMode("native");
  document.addEventListener("visibilitychange",()=>{if(document.hidden){disableNative();reset(false);}});
  window.addEventListener("pagehide",()=>{disableNative();reset(false);});
  window.addEventListener("keydown",e=>{if(e.key==="Escape"){disableNative();reset(false);}});
- setInterval(()=>{if(lastSeen&&performance.now()-lastSeen>550){reset();text("El ýitdi");}},150);
+ setInterval(()=>{if(lastSeen&&performance.now()-lastSeen>700){reset();text("El ýitdi");}},150);
  return {update,reset:()=>{disableNative();reset(false);}};
 })();
 
@@ -728,8 +769,8 @@ function drawHand(o,width,height){
   const raw=positions[8],now=performance.now(),prev=o.track.ringPos;
   let tip=raw;
   if(prev&&now-prev.at<300){
-    const dx=raw.x-prev.x,dy=raw.y-prev.y,d=Math.hypot(dx,dy),dead=4;
-    const gain=1-Math.exp(-Math.max(8,Math.min(100,now-prev.at))/(d<30?150:70));
+    const dx=raw.x-prev.x,dy=raw.y-prev.y,d=Math.hypot(dx,dy),dead=8;
+    const gain=1-Math.exp(-Math.max(8,Math.min(100,now-prev.at))/(d<35?240:95));
     const step=Math.max(0,d-dead)*gain;
     tip=d>dead?{x:prev.x+dx/d*step,y:prev.y+dy/d*step}:{x:prev.x,y:prev.y};
   }
@@ -766,7 +807,7 @@ async function tick(g){
       showFingerStates(visible);set("handsNow",visible.length);
       showCount(visible.reduce((sum,o)=>sum+o.bits.filter(Boolean).length,0));
       found++;set("found",found);status(visible.length===2?"Iki el tapyldy":"El tapyldy");
-    }else{control.update([],width,height,performance.now());resetFingers();showCount(null);status("Eliňizi görkeziň");}
+    }else{control.update([],width,height,performance.now());set("fingerStates","—");set("handsNow","0");showCount(null);status("Eliňizi görkeziň");}
     frames++;updateFPS();
   }catch(e){
     if(active&&g===generation){error("estimateHands",e);status("Detection error");clear();resetFingers();showCount(null);updateFPS();}
