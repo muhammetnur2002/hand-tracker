@@ -44,12 +44,13 @@ button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 <button id="stop" type="button" hidden>Duruz</button>
 </section>
 <section id="result" aria-label="Barmaklaryň sany"><span id="number">—</span><span id="word">—</span></section>
-<section id="debug"><h2>Debug panel</h2><div id="stats">
+<section id="debug"><h2>Debug panel · v2.0</h2><div id="stats">
 <div>TF.js: <b id="tfState">…</b></div><div>WASM lib: <b id="wasmState">…</b></div>
 <div>Hand lib: <b id="handState">…</b></div><div>Model: <b id="modelState">…</b></div>
 <div>Backend: <b id="backend">—</b></div><div>FPS: <b id="fps">0.0</b></div>
 <div>Detector calls: <b id="calls">0</b></div><div>Hand found: <b id="found">0</b></div>
 <div>Camera: <b id="cameraState">—</b></div><div>HTTPS / secure: <b id="secureState">—</b></div>
+<div style="grid-column:1/-1">Fingers: <b id="fingerStates">—</b></div>
 </div><p id="error">Last error: —</p></section>
 </main>
 
@@ -422,11 +423,80 @@ function transformPoint(p,width,height){
   const dw=width*scale, dh=height*scale;
   return {x:(vw-dw)/2+(1-p.x)*dw,y:(vh-dh)/2+p.y*dh};
 }
-function countFingers(p,aspect){
-  const distance=(a,b)=>Math.hypot((p[a].x-p[b].x)*aspect,p[a].y-p[b].y);
-  let count=distance(4,5)>1.35*distance(3,5)?1:0;
-  for(const [tip,pip] of [[8,6],[12,10],[16,14],[20,18]])if(p[tip].y<p[pip].y-0.02)count++;
-  return count;
+// Joint geometry is independent of the screen's vertical direction.
+// Video keypoints have equal pixel units; world landmarks have equal 3D units.
+function sub(a,b){return [a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0)];}
+function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+function norm(a){return Math.hypot(...a);}
+function dist(a,b){return norm(sub(a,b));}
+function angle(a,b,c){
+  const u=sub(a,b),v=sub(c,b),den=norm(u)*norm(v);
+  return den>1e-8?Math.acos(Math.max(-1,Math.min(1,dot(u,v)/den)))*180/Math.PI:0;
+}
+function fingerGeometry(p,i){
+  const [m,a,b,t]=p.slice(i,i+4);
+  const pip=angle(m,a,b),dip=angle(a,b,t);
+  const length=dist(m,a)+dist(a,b)+dist(b,t);
+  const ratio=length>1e-8?dist(m,t)/length:0;
+  const palm=sub(p[9],p[0]), finger=sub(t,m);
+  const direction=dot(palm,finger)/(norm(palm)*norm(finger)||1);
+  const reach=dist(t,p[0])/(dist(m,p[0])||1);
+  const open=pip>=147&&dip>=140&&ratio>=0.83&&(direction>=0.02||reach>1.12);
+  return {pip,dip,ratio,direction,reach,open};
+}
+function thumbGeometry(p){
+  const across=sub(p[17],p[5]),width=norm(across),length=dist(p[0],p[9]);
+  const lateral=width>1e-8?dot(sub(p[4],p[5]),across)/(width*width):1;
+  const spread=dist(p[4],p[5])/(width||1);
+  const ip=angle(p[2],p[3],p[4]);
+  const mcp=angle(p[1],p[2],p[3]);
+  const path=dist(p[1],p[2])+dist(p[2],p[3])+dist(p[3],p[4]);
+  const ratio=dist(p[1],p[4])/(path||1);
+  // A straight-looking thumb across the palm is CLOSED. Its tip must be
+  // on the thumb/index side of the palm, not simply farther from landmark 5.
+  const open=lateral<0.10&&spread>=0.33&&ip>=143&&mcp>=120&&ratio>=0.72;
+  return {lateral,spread,ip,mcp,ratio,open,front:width>0.43*length};
+}
+function validWorld(p){
+  return Array.isArray(p)&&p.length===21&&p.every(k=>Number.isFinite(k.x)&&Number.isFinite(k.y)&&Number.isFinite(k.z))&&dist(p[0],p[9])>1e-5&&dist(p[5],p[17])>1e-5;
+}
+function analyzeFingers(p,world){
+  const use3D=validWorld(world),thumb2=thumbGeometry(p),thumb3=use3D?thumbGeometry(world):null;
+  // In a clear palm view the 2-D lateral test is reliable. In a side view,
+  // use the actual 3-D palm basis provided by the model.
+  const thumb=use3D&&!thumb2.front?thumb3.open:thumb2.open;
+  const fingers=[thumb];
+  for(const i of [5,9,13,17]){
+    const image=fingerGeometry(p,i);
+    if(!use3D){fingers.push(image.open);continue;}
+    const spatial=fingerGeometry(world,i);
+    const near=spatial.pip>=132&&spatial.dip>=125&&spatial.ratio>=0.77&&(spatial.direction>=-0.10||spatial.reach>1.08);
+    // 3-D handles foreshortened fingers; clear 2-D straightness rescues
+    // moderate model depth noise without overriding a strongly folded joint.
+    fingers.push(spatial.open||(image.open&&near));
+  }
+  return fingers;
+}
+// Per-finger debounce: a changed state must persist for ~90 ms / 2 frames.
+// This avoids flicker without tying the response delay to the device FPS.
+let stableFingers=null,pendingFingers=null,pendingSince=null,pendingFrames=null;
+function resetFingers(){stableFingers=pendingFingers=pendingSince=pendingFrames=null;set("fingerStates","—");}
+function stabilizeFingers(raw,now){
+  if(!stableFingers){
+    stableFingers=raw.slice();pendingFingers=raw.slice();pendingSince=raw.map(()=>now);pendingFrames=raw.map(()=>0);
+    return stableFingers.slice();
+  }
+  for(let i=0;i<5;i++){
+    if(raw[i]===stableFingers[i]){pendingFingers[i]=raw[i];pendingFrames[i]=0;continue;}
+    if(raw[i]!==pendingFingers[i]){pendingFingers[i]=raw[i];pendingSince[i]=now;pendingFrames[i]=1;continue;}
+    pendingFrames[i]++;
+    if(pendingFrames[i]>=2&&now-pendingSince[i]>=90){stableFingers[i]=raw[i];pendingFrames[i]=0;}
+  }
+  return stableFingers.slice();
+}
+function showFingerStates(bits){
+  const names=["T","I","M","R","P"];
+  set("fingerStates",bits.map((v,i)=>names[i]+":"+(v?"1":"0")).join("  "));
 }
 function drawHand(hand,width,height){
   if(!hand||!hand.keypoints||hand.keypoints.length!==21)return false;
@@ -442,7 +512,8 @@ function drawHand(hand,width,height){
   ctx.beginPath();ctx.arc(tip.x,tip.y,14,0,Math.PI*2);ctx.fillStyle="rgba(255,118,43,.27)";ctx.fill();
   ctx.strokeStyle="#ff762b";ctx.lineWidth=3;ctx.stroke();
   ctx.beginPath();ctx.arc(tip.x,tip.y,3,0,Math.PI*2);ctx.fillStyle="#fff";ctx.fill();
-  showCount(countFingers(p,width/height));return true;
+  const bits=stabilizeFingers(analyzeFingers(hand.keypoints,hand.keypoints3D),performance.now());
+  showFingerStates(bits);showCount(bits.filter(Boolean).length);return true;
 }
 function updateFPS(){
   const now=performance.now();if(now-fpsSince>=1000){set("fps",(frames*1000/(now-fpsSince)).toFixed(1));frames=0;fpsSince=now;}
@@ -465,7 +536,7 @@ async function tick(g){
     if(video.videoWidth!==width||video.videoHeight!==height){clear();showCount(null);return;}
     clear();
     if(hands.length&&drawHand(hands[0],width,height)){found++;set("found",found);status("El tapyldy");}
-    else{showCount(null);status("Eliňizi görkeziň");}
+    else{resetFingers();showCount(null);status("Eliňizi görkeziň");}
     frames++;updateFPS();
   }catch(e){
     if(active&&g===generation){error("estimateHands",e);status("Detection error");clear();showCount(null);updateFPS();}
@@ -474,7 +545,7 @@ async function tick(g){
 function release(){
   active=false;generation++;cancelAnimationFrame(raf);
   if(stream){for(const track of stream.getTracks())track.stop();stream=null;}
-  video.pause();video.srcObject=null;clear();showCount(null);set("cameraState","Stopped");set("fps","0.0");
+  video.pause();video.srcObject=null;clear();resetFingers();showCount(null);set("cameraState","Stopped");set("fps","0.0");
   start.hidden=false;stop.hidden=true;
 }
 function waitVideo(){
@@ -503,7 +574,7 @@ async function begin(){
     if(inFlight)await inFlight.catch(()=>{});
     await loadDetector();
     if(attempt!==generation||!stream)return;
-    detector.reset();
+    detector.reset();resetFingers();
     for(const track of stream.getVideoTracks())track.addEventListener("ended",()=>{if(active){release();status("Camera ended");}});
     calls=found=frames=0;set("calls",0);set("found",0);set("fps","0.0");fpsSince=performance.now();lastVideoTime=-1;
     active=true;start.hidden=true;stop.hidden=false;status("Eliňizi görkeziň");
