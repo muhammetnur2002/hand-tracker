@@ -62,7 +62,7 @@ def apply(msg):
             release()
             LAST = time.monotonic()
             return
-        if kind not in ("move", "down", "up"):
+        if kind not in ("move", "down", "up", "click", "double"):
             raise ValueError("Unknown gesture")
         position(msg.get("x"), msg.get("y"))
         if kind == "down" and not DOWN:
@@ -70,6 +70,17 @@ def apply(msg):
             DOWN = True
         elif kind == "up":
             release()
+        elif kind in ("click", "double"):
+            release()
+            for i in range(2 if kind == "double" else 1):
+                if i:
+                    time.sleep(.065)
+                    if USER.GetAsyncKeyState(0x1B) & 0x8000:
+                        disarm()
+                        break
+                mouse_flag(0x0002)
+                DOWN = True
+                release()
         LAST = time.monotonic()
 
 class Handler(http.server.BaseHTTPRequestHandler):
