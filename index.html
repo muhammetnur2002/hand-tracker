@@ -44,12 +44,13 @@ button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 <button id="stop" type="button" hidden>Duruz</button>
 </section>
 <section id="result" aria-label="Barmaklaryň sany"><span id="number">—</span><span id="word">—</span></section>
-<section id="debug"><h2>Debug panel · v2.0</h2><div id="stats">
+<section id="debug"><h2>Debug panel · v3.0</h2><div id="stats">
 <div>TF.js: <b id="tfState">…</b></div><div>WASM lib: <b id="wasmState">…</b></div>
 <div>Hand lib: <b id="handState">…</b></div><div>Model: <b id="modelState">…</b></div>
 <div>Backend: <b id="backend">—</b></div><div>FPS: <b id="fps">0.0</b></div>
 <div>Detector calls: <b id="calls">0</b></div><div>Hand found: <b id="found">0</b></div>
 <div>Camera: <b id="cameraState">—</b></div><div>HTTPS / secure: <b id="secureState">—</b></div>
+<div style="grid-column:1/-1">Hands: <b id="handsNow">0</b> / 2</div>
 <div style="grid-column:1/-1">Fingers: <b id="fingerStates">—</b></div>
 </div><p id="error">Last error: —</p></section>
 </main>
@@ -336,7 +337,7 @@ const ctx=canvas.getContext("2d");
 // The TFJS package reads input.width/height, not video.videoWidth/Height.
 // Use a real-sized, unmirrored capture canvas for iOS and reliable model geometry.
 const capture=document.createElement("canvas"), captureCtx=capture.getContext("2d",{willReadFrequently:true});
-const WORDS=["nol","bir","iki","üç","dört","bäş"];
+const WORDS=["nol","bir","iki","üç","dört","bäş","alty","ýedi","sekiz","dokuz","on"];
 const EDGES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
 let detector=null, stream=null, busy=false, active=false, generation=0, raf=0, inFlight=null;
 let calls=0, found=0, frames=0, fpsSince=0, lastVideoTime=-1, dpr=1, vw=0, vh=0;
@@ -391,7 +392,7 @@ async function loadDetector(){
       if(!await tf.setBackend(backend))throw new Error("Backend unavailable: "+backend);
       await tf.ready();set("backend",tf.getBackend());
       candidate=await handPoseDetection.createDetector(handPoseDetection.SupportedModels.MediaPipeHands,{
-        runtime:"tfjs",modelType:"lite",maxHands:1,
+        runtime:"tfjs",modelType:"lite",maxHands:2,
         detectorModelUrl:"embedded://detector",landmarkModelUrl:"embedded://landmark"
       });
       // Exercise the real inference path before declaring the detector ready.
@@ -477,43 +478,77 @@ function analyzeFingers(p,world){
   }
   return fingers;
 }
-// Per-finger debounce: a changed state must persist for ~90 ms / 2 frames.
-// This avoids flicker without tying the response delay to the device FPS.
-let stableFingers=null,pendingFingers=null,pendingSince=null,pendingFrames=null;
-function resetFingers(){stableFingers=pendingFingers=pendingSince=pendingFrames=null;set("fingerStates","—");}
-function stabilizeFingers(raw,now){
-  if(!stableFingers){
-    stableFingers=raw.slice();pendingFingers=raw.slice();pendingSince=raw.map(()=>now);pendingFrames=raw.map(()=>0);
-    return stableFingers.slice();
+// Keep independent tracking/debounce state for the two hands. The detector's
+// array order can change, so match observations by palm position + handedness.
+let tracks=[],nextTrackId=0;
+const COLORS=[{line:"#ff8a45",ring:"#ff762b",fill:"rgba(255,118,43,.27)"},{line:"#48dbd2",ring:"#32cfc4",fill:"rgba(50,207,196,.27)"}];
+function resetFingers(){tracks=[];nextTrackId=0;set("fingerStates","—");set("handsNow","0");}
+function stabilizeFingers(track,raw,now){
+  if(!track.stable){
+    track.stable=raw.slice();track.pending=raw.slice();track.since=raw.map(()=>now);track.frames=raw.map(()=>0);
+    return track.stable.slice();
   }
   for(let i=0;i<5;i++){
-    if(raw[i]===stableFingers[i]){pendingFingers[i]=raw[i];pendingFrames[i]=0;continue;}
-    if(raw[i]!==pendingFingers[i]){pendingFingers[i]=raw[i];pendingSince[i]=now;pendingFrames[i]=1;continue;}
-    pendingFrames[i]++;
-    if(pendingFrames[i]>=2&&now-pendingSince[i]>=90){stableFingers[i]=raw[i];pendingFrames[i]=0;}
+    if(raw[i]===track.stable[i]){track.pending[i]=raw[i];track.frames[i]=0;continue;}
+    if(raw[i]!==track.pending[i]){track.pending[i]=raw[i];track.since[i]=now;track.frames[i]=1;continue;}
+    track.frames[i]++;
+    if(track.frames[i]>=2&&now-track.since[i]>=90){track.stable[i]=raw[i];track.frames[i]=0;}
   }
-  return stableFingers.slice();
+  return track.stable.slice();
 }
-function showFingerStates(bits){
+function observations(hands,width,height){
+  return hands.filter(hand=>hand&&Array.isArray(hand.keypoints)&&hand.keypoints.length===21&&hand.keypoints.every(k=>Number.isFinite(k.x)&&Number.isFinite(k.y))).slice(0,2).map(hand=>{
+    const p=hand.keypoints.map(k=>({x:k.x/width,y:k.y/height}));
+    const palm=[0,5,9,13,17].map(i=>p[i]);
+    return {hand,p,center:{x:palm.reduce((a,k)=>a+k.x,0)/5,y:palm.reduce((a,k)=>a+k.y,0)/5}};
+  });
+}
+function updateTracks(obs,now){
+  tracks=tracks.filter(t=>now-t.lastSeen<=350);
+  // Search all possible assignments (at most 2 hands) for minimum total cost.
+  const available=tracks.slice();
+  const cost=(o,t)=>Math.hypot(o.center.x-t.center.x,o.center.y-t.center.y)+(o.hand.handedness&&t.handedness&&o.hand.handedness!==t.handedness?0.035:0);
+  let best=null,bestCost=Infinity;
+  function choose(i,used,path,total){
+    if(i===obs.length){if(total<bestCost){bestCost=total;best=path.slice();}return;}
+    choose(i+1,used,[...path,null],total+0.38);
+    for(const t of available)if(!used.has(t.id)){
+      const c=cost(obs[i],t);if(c>=0.38)continue;
+      used.add(t.id);choose(i+1,used,[...path,t],total+c);used.delete(t.id);
+    }
+  }
+  choose(0,new Set(),[],0);
+  // Pick distinct colors for both currently visible hands.
+  const usedColors=new Set(best.filter(Boolean).map(t=>t.color));
+  const visible=obs.map((o,i)=>{
+    let t=best[i];
+    if(!t){
+      const color=usedColors.has(0)?1:0;usedColors.add(color);
+      t={id:++nextTrackId,color};tracks.push(t);
+    }
+    t.center=o.center;t.handedness=o.hand.handedness;t.lastSeen=now;
+    return {...o,track:t,bits:stabilizeFingers(t,analyzeFingers(o.hand.keypoints,o.hand.keypoints3D),now)};
+  });
+  if(visible.length===2&&visible[0].track.color===visible[1].track.color)visible[1].track.color=1-visible[0].track.color;
+  return visible;
+}
+function showFingerStates(visible){
   const names=["T","I","M","R","P"];
-  set("fingerStates",bits.map((v,i)=>names[i]+":"+(v?"1":"0")).join("  "));
+  const ordered=visible.slice().sort((a,b)=>b.center.x-a.center.x);
+  set("fingerStates",ordered.map((o,i)=>"El "+(i+1)+": "+o.bits.map((v,j)=>names[j]+":"+(v?"1":"0")).join(" ")).join("  |  "));
 }
-function drawHand(hand,width,height){
-  if(!hand||!hand.keypoints||hand.keypoints.length!==21)return false;
-  const p=hand.keypoints.map(k=>({x:k.x/width,y:k.y/height}));
-  if(p.some(k=>!Number.isFinite(k.x)||!Number.isFinite(k.y)))return false;
-  const positions=p.map(k=>transformPoint(k,width,height));
-  ctx.strokeStyle="#ff8a45";ctx.lineWidth=2.5;ctx.lineCap="round";ctx.lineJoin="round";
+function drawHand(o,width,height){
+  const positions=o.p.map(k=>transformPoint(k,width,height));
+  const color=COLORS[o.track.color];
+  ctx.strokeStyle=color.line;ctx.lineWidth=2.5;ctx.lineCap="round";ctx.lineJoin="round";
   ctx.beginPath();
   for(const [a,b] of EDGES){ctx.moveTo(positions[a].x,positions[a].y);ctx.lineTo(positions[b].x,positions[b].y);}
   ctx.stroke();
   for(const k of positions){ctx.beginPath();ctx.arc(k.x,k.y,3.8,0,Math.PI*2);ctx.fillStyle="#fff";ctx.fill();}
   const tip=positions[8];
-  ctx.beginPath();ctx.arc(tip.x,tip.y,14,0,Math.PI*2);ctx.fillStyle="rgba(255,118,43,.27)";ctx.fill();
-  ctx.strokeStyle="#ff762b";ctx.lineWidth=3;ctx.stroke();
+  ctx.beginPath();ctx.arc(tip.x,tip.y,14,0,Math.PI*2);ctx.fillStyle=color.fill;ctx.fill();
+  ctx.strokeStyle=color.ring;ctx.lineWidth=3;ctx.stroke();
   ctx.beginPath();ctx.arc(tip.x,tip.y,3,0,Math.PI*2);ctx.fillStyle="#fff";ctx.fill();
-  const bits=stabilizeFingers(analyzeFingers(hand.keypoints,hand.keypoints3D),performance.now());
-  showFingerStates(bits);showCount(bits.filter(Boolean).length);return true;
 }
 function updateFPS(){
   const now=performance.now();if(now-fpsSince>=1000){set("fps",(frames*1000/(now-fpsSince)).toFixed(1));frames=0;fpsSince=now;}
@@ -533,13 +568,19 @@ async function tick(g){
     inFlight=promise;
     let hands;try{hands=await promise;}finally{if(inFlight===promise)inFlight=null;}
     if(!active||g!==generation)return;
-    if(video.videoWidth!==width||video.videoHeight!==height){clear();showCount(null);return;}
+    if(video.videoWidth!==width||video.videoHeight!==height){clear();resetFingers();showCount(null);return;}
     clear();
-    if(hands.length&&drawHand(hands[0],width,height)){found++;set("found",found);status("El tapyldy");}
-    else{resetFingers();showCount(null);status("Eliňizi görkeziň");}
+    const obs=observations(hands,width,height);
+    if(obs.length){
+      const visible=updateTracks(obs,performance.now());
+      for(const o of visible)drawHand(o,width,height);
+      showFingerStates(visible);set("handsNow",visible.length);
+      showCount(visible.reduce((sum,o)=>sum+o.bits.filter(Boolean).length,0));
+      found++;set("found",found);status(visible.length===2?"Iki el tapyldy":"El tapyldy");
+    }else{resetFingers();showCount(null);status("Eliňizi görkeziň");}
     frames++;updateFPS();
   }catch(e){
-    if(active&&g===generation){error("estimateHands",e);status("Detection error");clear();showCount(null);updateFPS();}
+    if(active&&g===generation){error("estimateHands",e);status("Detection error");clear();resetFingers();showCount(null);updateFPS();}
   }finally{schedule(g);}
 }
 function release(){
