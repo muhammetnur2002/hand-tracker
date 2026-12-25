@@ -33,18 +33,42 @@ button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 #error{font-size:11px;margin:7px 0 0;color:#ffb6a0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.35}
 @media (orientation:landscape) and (max-height:500px){header{padding:4px 12px}#result{padding:3px}#number{font-size:36px}#word{font-size:28px}#debug{max-height:26vh;padding:5px 12px}#stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
+<style>
+#modebar{display:flex;gap:6px;padding:0 12px 9px;flex-shrink:0}#modebar button{flex:1;background:#202833;color:#aab8c6;border:1px solid #ffffff16;border-radius:12px;padding:8px 3px;font-size:12px;font-weight:650}#modebar button[aria-pressed=true]{background:#ff762b;color:#15110c;border-color:#ff762b}#modebar #nativeMode{color:#86e3d4}#modebar #nativeMode[aria-pressed=true]{color:#111}
+#desktop{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:18px 12px 14px;pointer-events:none;background:linear-gradient(180deg,#0b141a55,#10141955);overflow:hidden}
+body.control #overlay{opacity:.55}body.control #stage video{opacity:.58}body.control #start,body.control #stop{z-index:6}
+#deskHead{display:flex;justify-content:space-between;align-items:center;padding-right:65px;gap:6px}#deskTitle{font-size:20px;font-weight:750}#deskHint{font-size:11px;color:#e8f4fa;line-height:1.35;max-width:250px}
+#deskGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;width:min(100%,520px);margin:auto;align-content:center;max-height:75%;overflow:auto;pointer-events:auto}
+.deskTile{min-height:84px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:#fff;background:#141e2bd9;border:1px solid #ffffff35;border-radius:18px;font-size:14px;font-weight:650;touch-action:manipulation;user-select:none;transition:background .12s,border .12s}
+.deskTile .symbol{font-size:34px;line-height:1}.deskTile.targeted,.deskTile:focus-visible{background:#324a59;border:2px solid #63e3d3;outline:none}.deskTile.grabbed{opacity:.6;border:2px solid #ff762b}.deskTile[data-action=back]{background:#283440}
+#deskFoot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:#dde8ed}#gestureStatus{background:#101820dc;border-radius:12px;padding:8px 10px;font-weight:700;white-space:nowrap}#gestureStatus[data-down=true]{color:#ff9e68}
+#airCursor{position:absolute;top:0;left:0;z-index:5;width:34px;height:34px;border-radius:50%;border:2px solid white;box-shadow:0 0 0 3px #1119,0 0 18px #3de5c6;background:#26d7c633;pointer-events:none;transform:translate(-50%,-50%);display:grid;place-items:center}
+#airCursor::after{content:"";width:6px;height:6px;background:white;border-radius:50%}#airCursor.down{background:#ff762b88;border-color:#ff762b;box-shadow:0 0 0 3px #ff762b33}
+#nativeNote{font-size:12px;line-height:1.4;background:#101419dc;border:1px solid #ffffff25;border-radius:16px;padding:12px;max-width:340px;margin:auto;pointer-events:auto}#nativeNote button{display:block;width:100%;margin-top:10px;background:#ff762b;border:0;border-radius:10px;padding:10px;font-weight:700;color:#111}
+body.control #result{display:none}body.control #debug{max-height:24vh}
+@media(min-width:700px){#deskGrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-height:500px){#desktop{padding:7px 10px}#deskGrid{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.deskTile{min-height:50px;font-size:11px}.deskTile .symbol{font-size:23px}#deskHint{display:none}}
+</style>
 </head>
 <body>
 <main>
 <header><h1>El · Sanamak</h1><span id="status" role="status">Taýýar</span></header>
+<nav id="modebar" aria-label="Režim"><button type="button" id="countMode" aria-pressed="true">Sanamak · 0–10</button><button type="button" id="airMode" aria-pressed="false">El bilen dolandyr</button><button type="button" id="nativeMode" aria-pressed="false">Windows</button></nav>
 <section id="stage" aria-label="Kamera">
 <video id="video" autoplay muted playsinline webkit-playsinline></video>
 <canvas id="overlay"></canvas>
+<div id="desktop" hidden>
+ <div id="deskHead"><div><div id="deskTitle">Iş stoly</div><div id="deskHint">Süýem barmak bilen süýşür. Başam barmak bilen birleşdir — bas.</div></div></div>
+ <div id="deskGrid" aria-label="Bukjalar"></div>
+ <div id="nativeNote" hidden></div>
+ <div id="deskFoot"><span id="gestureStatus" role="status">Eliňizi görkeziň</span><span id="gestureHelp">Birleşdir · Aç = bas</span></div>
+</div>
+<div id="airCursor" hidden></div>
 <button id="start" type="button">Başla</button>
 <button id="stop" type="button" hidden>Duruz</button>
 </section>
 <section id="result" aria-label="Barmaklaryň sany"><span id="number">—</span><span id="word">—</span></section>
-<section id="debug"><h2>Debug panel · v3.0</h2><div id="stats">
+<section id="debug"><h2>Debug panel · v4.0</h2><div id="stats">
 <div>TF.js: <b id="tfState">…</b></div><div>WASM lib: <b id="wasmState">…</b></div>
 <div>Hand lib: <b id="handState">…</b></div><div>Model: <b id="modelState">…</b></div>
 <div>Backend: <b id="backend">—</b></div><div>FPS: <b id="fps">0.0</b></div>
@@ -532,6 +556,109 @@ function updateTracks(obs,now){
   if(visible.length===2&&visible[0].track.color===visible[1].track.color)visible[1].track.color=1-visible[0].track.color;
   return visible;
 }
+// Gesture control state, shared across the browser workspace and localhost bridge.
+const control = (() => {
+ const desktop=$("desktop"),grid=$("deskGrid"),cursor=$("airCursor"),label=$("gestureStatus"),note=$("nativeNote");
+ const token=document.querySelector('meta[name="el-bridge-token"]')?.content||"";
+ const localBridge=!!token && location.hostname==="127.0.0.1";
+ let mode="count", path=[], selected=null, fingerId=null, lastSeen=0, pos=null, pending=false, pendingSince=0, closed=false, armed=false, downAt=0, downPos=null, target=null, drag=false, nativeEnabled=false;
+ let lastSend=0, sending=false, latest=null, queue=[], nativeEpoch=0;
+ const children={root:[["docs","📁","Resminamalar"],["images","📁","Suratlar"],["music","📁","Sazlar"],["projects","📁","Taslamalar"],["practice","🎯","Türgenleşik"],["guide","ℹ️","Gollanma"]],docs:[["note","📄","Bellik.txt"],["plan","📄","Meýilnama.txt"]],images:[["photo","🖼️","Surat"],["album","🖼️","Albom"]],music:[["audio","🎵","Ses faýly"]],projects:[["project","📁","El · Sanamak"],["code","📄","index.html"]],project:[["code","📄","index.html"]],practice:[["target","🎯","Nyşana bas"],["target2","🎯","Şu ýere bas"]]};
+ const descriptions={note:"Bu synag resminamasy. El bilen bukjalary açyp bilersiňiz.",plan:"1. Kursory süýşür. 2. Barmaklary birleşdir. 3. Aýyr.",photo:"Synag suraty",album:"Synag albomy",audio:"Synag ses faýly (ses çalynmaýar)",code:"El · Sanamak — HTML taslamasy",guide:"Süýem barmak kursory hereket etdirýär. Başam we süýem barmaklary birleşdirip, soň aýryň: bir gezek basmak. Saklap süýşürseňiz, nyşan süýşýär.",target:"Üstünlik! 🎉",target2:"Üstünlik! 🎉"};
+ function text(s){label.textContent=s;label.dataset.down=String(closed);}
+ function render(){
+   const key=path[path.length-1]||"root";
+   $("deskTitle").textContent=key==="root"?"Iş stoly":(Object.values(children).flat().find(x=>x[0]===key)?.[2]||key);
+   grid.replaceChildren();
+   const add=(id,symbol,name)=>{const b=document.createElement("button");b.type="button";b.className="deskTile";b.dataset.action=id;const s=document.createElement("span");s.className="symbol";s.textContent=symbol;const n=document.createElement("span");n.textContent=name;b.append(s,n);grid.append(b);};
+   if(path.length)add("back","↩","Yza");
+   for(const [id,sym,name] of children[key]||[])add(id,sym,name);
+   if(descriptions[key]){const p=document.createElement("p");p.textContent=descriptions[key];p.style.cssText="grid-column:1/-1;color:white;background:#101820eb;padding:16px;border-radius:14px;line-height:1.5;margin:0";grid.append(p);}
+ }
+ function open(id){if(id==="back")path.pop();else path.push(id);render();text("Açyldy");}
+ grid.addEventListener("click",e=>{const b=e.target.closest(".deskTile");if(b)open(b.dataset.action);});
+ function highlight(el){grid.querySelectorAll(".targeted").forEach(e=>e.classList.remove("targeted"));if(el)el.classList.add("targeted");}
+ function hit(x,y){const r=stage.getBoundingClientRect();const e=document.elementFromPoint(r.left+x,r.top+y);return e?.closest(".deskTile")||null;}
+ function cleanupDrag(){if(target)target.classList.remove("grabbed");target=null;drag=false;downPos=null;}
+ function reset(send=true){if(nativeEnabled&&send)sendNative({type:"release"},true);closed=false;pending=false;armed=false;pos=null;fingerId=null;lastSeen=0;cursor.hidden=true;cursor.classList.remove("down");cleanupDrag();highlight(null);}
+ function setMode(next){
+   if(nativeEnabled)disableNative();reset(false);mode=next;
+   document.body.classList.toggle("control",mode!=="count");
+   desktop.hidden=mode==="count";grid.hidden=mode!=="air";note.hidden=mode!=="native";
+   for(const [b,m] of [[$("countMode"),"count"],[$("airMode"),"air"],[$("nativeMode"),"native"]])b.setAttribute("aria-pressed",String(mode===m));
+   $("gestureHelp").textContent=mode==="native"?"Esc · Duruz":"Birleşdir · Aç = bas";
+   if(mode==="air"){render();text("Eliňizi görkeziň");}
+   if(mode==="native"){
+     $("deskTitle").textContent="Windows";
+     note.replaceChildren();const p=document.createElement("div");
+     p.textContent=localBridge?"Windows: real ulgam kursory. Brauzeri açyk saklaň. Esc — gyssagly duruz.":"Windows: index.html + airmouse.py. Bu sahypa ulgam kursoryny dolandyryp bilmeýär. Localhost arkaly açyň.";
+     note.append(p);
+     if(localBridge){const b=document.createElement("button");b.textContent="Windows kursoryny aç";b.onclick=async()=>{if(nativeEnabled){disableNative();b.textContent="Windows kursoryny aç";return;}try{const r=await fetch("/api/arm",{method:"POST",headers:{"X-El-Token":token,"Content-Type":"application/json"},body:"{}"});if(!r.ok)throw Error("Bridge: "+r.status);if(mode!=="native"){await fetch("/api/gesture",{method:"POST",headers:{"X-El-Token":token,"Content-Type":"application/json"},body:JSON.stringify({type:"disarm"})});return;}nativeEnabled=true;nativeEpoch++;reset(false);b.textContent="Windows kursoryny duruz";text("Işjeň · Eliňizi görkeziň");}catch(e){text("Bridge error");error("Windows",e);}};note.append(b);}
+     else {const a=document.createElement("a");a.href="airmouse.py";a.download="airmouse.py";a.textContent="airmouse.py ↓";a.style.cssText="display:block;color:#66ded5;margin-top:8px";note.append(a);}
+     text("Windows · Duruzylan");
+   }
+ }
+ function sendNative(msg,urgent=false){
+   if(!nativeEnabled)return;
+   if(urgent){latest=null;queue.push(msg);}else latest=msg;
+   pump();
+ }
+ async function pump(){
+   if(sending||!nativeEnabled)return;
+   const now=performance.now();if(!queue.length&&now-lastSend<40){setTimeout(pump,40-(now-lastSend));return;}
+   const msg=queue.shift()||latest;if(!msg)return;if(!queue.length&&msg===latest)latest=null;
+   sending=true;lastSend=now;const ep=nativeEpoch;
+   try{const r=await fetch("/api/gesture",{method:"POST",headers:{"X-El-Token":token,"Content-Type":"application/json"},body:JSON.stringify(msg)});if(!r.ok)throw Error("Bridge: "+r.status);}
+   catch(e){if(ep===nativeEpoch){disableNative();text("Windows · Duruzylan");error("Windows",e);}}
+   finally{sending=false;if(nativeEnabled&&(queue.length||latest))pump();}
+ }
+ function disableNative(){const was=nativeEnabled;nativeEnabled=false;nativeEpoch++;queue=[];latest=null;if(was)fetch("/api/gesture",{method:"POST",headers:{"X-El-Token":token,"Content-Type":"application/json"},body:JSON.stringify({type:"disarm"}),keepalive:true}).catch(()=>{});reset(false);const b=note.querySelector("button");if(b)b.textContent="Windows kursoryny aç";}
+ function clamp(v){return Math.max(0,Math.min(1,v));}
+ function update(visible,width,height,now){
+   if(mode==="count")return;
+   if(mode==="native"&&!nativeEnabled)return;
+   if(!visible.length){reset();text("Eliňizi görkeziň");return;}
+   let o=visible.find(v=>v.track.id===fingerId);
+   if(!o){if(fingerId!==null){reset();text("El üýtgedi");return;}o=visible.reduce((a,b)=>a.hand.score>=b.hand.score?a:b);fingerId=o.track.id;}
+   lastSeen=now;
+   const p=o.hand.keypoints;
+   const palm=(dist(p[0],p[9])+dist(p[5],p[17]))/2;
+   if(!Number.isFinite(palm)||palm<12){reset();return;}
+   const ratio=dist(p[4],p[8])/palm;
+   const x=clamp((1-o.p[8].x-.12)/.76),y=clamp((o.p[8].y-.12)/.76);
+   const raw={x:x*stage.clientWidth,y:y*stage.clientHeight};
+   // Freeze briefly when the pinch begins so the cursor doesn't jump off the target.
+   const wanted=closed?ratio<.39:ratio<.26;
+   if(wanted!==pending){pending=wanted;pendingSince=now;}
+   const freeze=(!closed&&wanted)||(closed&&!wanted);
+   if(!pos)pos=raw;else if(!freeze){const a=Math.min(.65,Math.max(.24,Math.hypot(raw.x-pos.x,raw.y-pos.y)/95));pos={x:pos.x+(raw.x-pos.x)*a,y:pos.y+(raw.y-pos.y)*a};}
+   cursor.hidden=false;cursor.style.left=pos.x+"px";cursor.style.top=pos.y+"px";
+   const hovered=mode==="air"?hit(pos.x,pos.y):null;highlight(hovered);
+   if(!armed){if(ratio>.43){armed=true;closed=false;pending=false;pendingSince=now;}else{text("Barmaklary aýyr");return;}}
+   if(wanted!==closed&&now-pendingSince>=70){
+      closed=wanted;cursor.classList.toggle("down",closed);
+      if(closed){downAt=now;downPos={...pos};target=hovered;drag=false;if(target)target.classList.add("grabbed");text("Basylýar");
+        if(mode==="native")sendNative({type:"down",x:pos.x/stage.clientWidth,y:pos.y/stage.clientHeight},true);
+      }else{
+        if(mode==="air"&&target){const id=target.dataset.action;
+          if(drag){if(hovered&&hovered!==target&&id!=="back"&&hovered.dataset.action!=="back"){const key=path[path.length-1]||"root",arr=children[key],from=arr.findIndex(t=>t[0]===id),to=arr.findIndex(t=>t[0]===hovered.dataset.action);if(from>=0&&to>=0){arr.splice(to,0,arr.splice(from,1)[0]);render();}}text("Süýşürildi");}
+          else if(hovered===target){open(id);}
+        }
+        if(mode==="native")sendNative({type:"up",x:pos.x/stage.clientWidth,y:pos.y/stage.clientHeight},true);
+        cleanupDrag();text("Goýberildi");
+      }
+   }else if(closed&&downPos&&now-downAt>160&&Math.hypot(pos.x-downPos.x,pos.y-downPos.y)>22){drag=true;text("Süýşürilýär");}
+   else if(!closed)text("Kursor taýýar");
+   if(mode==="native")sendNative({type:"move",x:pos.x/stage.clientWidth,y:pos.y/stage.clientHeight});
+ }
+ $("countMode").onclick=()=>setMode("count");$("airMode").onclick=()=>setMode("air");$("nativeMode").onclick=()=>setMode("native");
+ document.addEventListener("visibilitychange",()=>{if(document.hidden){disableNative();reset(false);}});
+ window.addEventListener("pagehide",()=>{disableNative();reset(false);});
+ window.addEventListener("keydown",e=>{if(e.key==="Escape"){disableNative();reset(false);}});
+ setInterval(()=>{if(lastSeen&&performance.now()-lastSeen>550){reset();text("El ýitdi");}},150);
+ return {update,reset:()=>{disableNative();reset(false);}};
+})();
+
 function showFingerStates(visible){
   const names=["T","I","M","R","P"];
   const ordered=visible.slice().sort((a,b)=>b.center.x-a.center.x);
@@ -574,16 +701,18 @@ async function tick(g){
     if(obs.length){
       const visible=updateTracks(obs,performance.now());
       for(const o of visible)drawHand(o,width,height);
+      control.update(visible,width,height,performance.now());
       showFingerStates(visible);set("handsNow",visible.length);
       showCount(visible.reduce((sum,o)=>sum+o.bits.filter(Boolean).length,0));
       found++;set("found",found);status(visible.length===2?"Iki el tapyldy":"El tapyldy");
-    }else{resetFingers();showCount(null);status("Eliňizi görkeziň");}
+    }else{control.update([],width,height,performance.now());resetFingers();showCount(null);status("Eliňizi görkeziň");}
     frames++;updateFPS();
   }catch(e){
     if(active&&g===generation){error("estimateHands",e);status("Detection error");clear();resetFingers();showCount(null);updateFPS();}
   }finally{schedule(g);}
 }
 function release(){
+  control.reset();
   active=false;generation++;cancelAnimationFrame(raf);
   if(stream){for(const track of stream.getTracks())track.stop();stream=null;}
   video.pause();video.srcObject=null;clear();resetFingers();showCount(null);set("cameraState","Stopped");set("fps","0.0");
